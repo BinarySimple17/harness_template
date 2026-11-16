@@ -51,7 +51,7 @@ If baseline verification is failing, repair that first — do not add new scope 
 - `docs/ARCHITECTURE.md`, `docs/PRODUCT.md`, `docs/quality-document.md` — topic docs
 - `docs/adr/` — architecture decision records (реестр ключевых решений + [шаблон](docs/adr/ADR-TEMPLATE.md))
 - `docs/api/openapi.yaml` — API contract (spec-first), `docs/diagrams/er-data-model.md` — canonical data model
-- `solution/` — план-сессий многосессионных проектов: индекс (`solution/sessions.md`), канон ([solution/sessions/S00_session.md](solution/sessions/S00_session.md)), журнал противоречий (`solution/FIXES.md`)
+- `solution/` — план-сессий многосессионных проектов: индекс (`solution/sessions.md`), канон ([solution/sessions/S00_session.md](solution/sessions/S00_session.md)), журнал противоречий (`solution/FIXES.md`), беклоги (`solution/backlog/`); закрытие сессии — `bash scripts/close-session.sh <ID> [BL-…]` (переносит сессию и беклоги в archive/, держит «Текущее состояние» индекса одной строкой)
 
 ## Feature State Rules
 

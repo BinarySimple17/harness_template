@@ -4,7 +4,7 @@
 
 SHELL := /bin/bash
 
-.PHONY: setup dev check test verify-feature vcr session-start session-end clean-check
+.PHONY: setup dev check test verify-feature vcr session-start session-end clean-check close-session
 
 # Полная установка + верификация с чистого состояния
 setup:
@@ -41,3 +41,8 @@ session-end:
 #   bash scripts/clean-state-check.sh . feat-0XX  (фича сознательно остаётся active до финальной сессии)
 clean-check:
 	bash scripts/clean-state-check.sh .
+
+# Закрытие сессии solution/: перенос в archive/ + «Текущее состояние» одной строкой
+# make close-session ID=001 BL="BL-3 BL-7"
+close-session:
+	bash scripts/close-session.sh $(ID) $(BL)

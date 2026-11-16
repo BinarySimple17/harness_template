@@ -42,16 +42,19 @@ harness_template/
 │   ├── README.md                  ← уровень планирования: жизненный цикл сессий
 │   ├── sessions.md                ← индекс: план-сессий, владельцы, владение файлами, вехи
 │   ├── FIXES.md                   ← журнал устранения противоречий канона
+│   ├── backlog/                   ← беклоги BL-NN: README + BL-TEMPLATE.md; закрытые → archive/
 │   └── sessions/
 │       ├── S00_session.md         ← КАНОН проекта: стек, порты, контракты стыков, запреты
-│       └── TEMPLATE_session.md    ← шаблон рабочей сессии (копируется под ID)
+│       ├── TEMPLATE_session.md    ← шаблон рабочей сессии (копируется под ID)
+│       └── archive/               ← закрытые сессии (переносит scripts/close-session.sh)
 └── scripts/
     ├── README.md                  ← ИНСТРУКЦИЯ: как запускать проверки harness
     ├── audit-harness.sh           ← проверка из курса (bash, без зависимостей)
     ├── validate-harness.mjs       ← оценка 5 подсистем 0–100 (Node.js)
     ├── lib/harness-utils.mjs      ← библиотека к validate-harness.mjs
     ├── verify-feature.sh          ← гейт: фича → passing только через верификацию
-    └── clean-state-check.sh       ← автопроверка чистого состояния сессии
+    ├── clean-state-check.sh       ← автопроверка чистого состояния сессии
+    └── close-session.sh           ← закрытие сессии solution/: archive/ + «Текущее состояние» одной строкой
 ```
 
 ## Быстрый старт
