@@ -141,11 +141,12 @@ NEW_SESS=(bash scripts/new-session.sh)
 CLOSE_SESS=(bash scripts/close-session.sh)
 
 # --- C1: make-слой передаёт ROLE="" — дефолт «закрывает» должен выживать ---
+# (зонд — feat-001: в шаблоне она гарантированно есть; в исходном проекте был feat-011)
 assert_rc 0 "direct new-session без ROLE — dry-run exit 0 (C1-регресс)" \
-  "${NEW_SESS[@]}" S=S99A TITLE=probe F=feat-011 --dry-run
+  "${NEW_SESS[@]}" S=S99A TITLE=probe F=feat-001 --dry-run
 if command -v make >/dev/null 2>&1; then
   assert_rc 0 "make new-session без ROLE — dry-run exit 0 (C1-регресс)" \
-    make new-session S=S99A TITLE=probe F=feat-011 FLAGS=--dry-run
+    make new-session S=S99A TITLE=probe F=feat-001 FLAGS=--dry-run
 fi
 
 # --- I4: сессия без F → harness-конвенция в шапке и реестре, не плейсхолдер ---
