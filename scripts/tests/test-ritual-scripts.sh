@@ -169,7 +169,21 @@ assert_rc 1 "close-session на planned-сессии — отказ (exit 1)" "$
 assert_last_out "planned-сессия: причина отказа — не ◐ (предложение 3)" 'не в статусе «◐'
 assert_grep "planned-сессия не мутировала" 'Статус: \[ \] не начата' solution/sessions/S99B_session.md
 
-# --- фикстура закрывающей сессии: create + ◐ + гейты + отчёт (feat-001 уже passing в HEAD) ---
+# --- фикстура закрывающей сессии: create + ◐ + гейты + отчёт ---
+# В свежем шаблоне feat-001 ещё not_started (в исходном проекте он был passing в
+# HEAD) — фикстура переводит фичу в passing В ПЕСОЧНИЦЕ (одноразовое окружение,
+# не production evidence): иначе консистентность «закрывает feat-001» в
+# close-session отказывает РАНЬШЕ dirty-check и clean-state, и bite-кейсы I3/I1
+# теряют причину отказа (проверяется текст отказа, не только код выхода).
+node -e '
+const fs = require("fs");
+const fl = JSON.parse(fs.readFileSync("feature_list.json", "utf8"));
+const f = (fl.features || []).find(x => x.id === "feat-001");
+if (!f) { console.error("feat-001 не найден в feature_list.json"); process.exit(1); }
+f.state = "passing";
+f.evidence = "self-test fixture (песочница-worktree, не production evidence)";
+fs.writeFileSync("feature_list.json", JSON.stringify(fl, null, 2) + "\n");
+' || bad "фикстура feature_list (feat-001 → passing в песочнице) не собралась (node)"
 assert_rc 0 "new-session фикстуры S99C (закрывает feat-001)" \
   "${NEW_SESS[@]}" S=$FIX_S TITLE="Фикстура закрытия" F=feat-001
 node -e '
