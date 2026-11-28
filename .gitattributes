@@ -3,5 +3,6 @@
 * text=auto
 *.sh text eol=lf
 Makefile text eol=lf
+.githooks/* text eol=lf
 *.md text
 *.json text
