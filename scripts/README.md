@@ -1,11 +1,11 @@
 # Скрипты проверки harness — как запускать
 
-Три вида проверок: **аудит структуры** (bash), **оценка подсистем** (Node.js) и **рабочие гейты** (verify-feature, clean-state-check). Все команды выполняются **из корня этой папки** (путь с пробелами — не проблема, если брать в кавычки).
+Три вида проверок: **аудит структуры** (bash), **оценка подсистем** (Node.js) и **рабочие гейты** (guard-subagents, verify-feature, clean-state-check, new-session/close-session/archive). Все команды выполняются **из корня этой папки** (путь с пробелами — не проблема, если брать в кавычки).
 
 Требования:
 
 - Bash: Git Bash (есть на Windows), WSL, Linux, macOS.
-- Node.js ≥ 18 — только для `validate-harness.mjs` и `verify-feature.sh` (разбор JSON). В этой системе установлен Node v24.
+- Node.js ≥ 18 — только для `validate-harness.mjs`, `verify-feature.sh`, `new-session.sh`, `close-session.sh` и `archive.sh` (разбор JSON / текстовые мутации без sed-экранирования). В этой системе установлен Node v24.
 
 ## 1. audit-harness.sh — аудит по пяти подсистемам (из курса, bash, без зависимостей)
 
@@ -35,35 +35,85 @@ node scripts/validate-harness.mjs .
 - Как читать: `Overall: N/100`, узкое место (`bottleneck`) и по каждой подсистеме `score/5` со списком `PASS/FAIL`. Каждая подсистема = 5 проверок (инструкции, state, verification, scope, lifecycle).
 - Коды выхода: `0` — Overall ≥ порога, `1` — ниже.
 
-## 3. Рабочие гейты (используются в повседневной работе)
+## 3. guard-subagents.sh — механический гейт субагентов (architect / code-reviewer)
+
+Двухфазный гейт раздела «Гейты субагентов» в файлах сессий; каждая строка гейта — `✅ + evidence` либо `N/A — причина`; пустые/шаблонные строки = FAIL (гейт нельзя пропустить незаметно).
 
 ```bash
-bash scripts/verify-feature.sh feat-001   # гейт фичи: state=active → верификация → passing + evidence
+bash scripts/guard-subagents.sh --phase start            # старт-гейт (внутри ./init.sh / make check / make session-start)
+bash scripts/guard-subagents.sh                          # гейт закрытия (автоопределение; make clean-check / session-end)
+bash scripts/guard-subagents.sh path/to/X_session.md     # явный файл сессии — жёсткая проверка (end)
+bash scripts/guard-subagents.sh "" feat-002              # сессия, ведущая фичу feat-002 (end, strict)
+```
+
+- **ARCH-GATE** (start-фаза): кусает только СТАРТОВАННУЮ (◐) сессию — `make check` красный, пока строка не получит `✅ verdict` canon-check'а `architect` или обоснованный `N/A`; «N/A — сессия не начата» у ◐ не проходит; запланированные («[ ] не начата») скипаются; закрытые (✅) в корне — напоминание про `make archive`. Самовосстановление: недостающий раздел/строки-чекбоксы дозаполняются (`[FIX]`, идемпотентно).
+- **REVIEW-GATE** (end-фаза): ревью `code-reviewer` по факту закрытия — evidence обязан содержать SHA диапазона (`BASE7..HEAD7`).
+- Строгий режим: вызов с feature-id (из `verify-feature.sh`) привязывает гейт к сессии-«закрывает feat-XXX»; «сессия не начата» там тоже невалидна.
+- Коды выхода: `0` — учтено (нет стартованных сессий в start-фазе — WARN, не блокер), `1` — гейт пропущен/не заполнен, `2` — некорректный вызов.
+
+## 4. Рабочие гейты (используются в повседневной работе)
+
+```bash
+bash scripts/verify-feature.sh feat-001   # гейт фичи: state=active → гейты субагентов → верификация → passing + evidence
 bash scripts/clean-state-check.sh         # чистое состояние перед коммитом (или: make clean-check)
 bash scripts/clean-state-check.sh . feat-002   # многосессионная фича: feat-002 сознательно остаётся active (продолжение запланировано)
 make check                                # полная верификация (вызывает ./init.sh)
 make vcr                                  # VCR = passing / активированные (цель 1.0)
 ```
 
-## 4. close-session.sh — закрытие сессии solution/ (архив + анти-раздувание индекса)
+## 5. new-session.sh — механическая часть планирования сессии
 
 ```bash
-bash scripts/close-session.sh 001               # сессия → solution/sessions/archive/
-bash scripts/close-session.sh 001 BL-3 BL-7     # + беклоги → solution/backlog/archive/
-bash scripts/close-session.sh --bl BL-3         # закрыть только беклог (без сессии)
-bash scripts/close-session.sh 001 --date 2026-11-15   # явная дата закрытия
+make new-session S=S01 TITLE="название" F=feat-001              # закрывает (дефолт)
+make new-session S=S02 TITLE="..." F=feat-001 ROLE=продолжает
+make new-session S=S03 TITLE="..." FLAGS=--dry-run              # план без записи файлов
 ```
 
-- Что делает: переносит файл сессии и указанные беклоги в `archive/` (в git-репозитории — через `git mv`, история сохраняется), помечает беклоги «Статус: закрыт <дата>», переписывает раздел «Текущее состояние» в `solution/sessions.md` **ровно одной строкой** статуса последней закрытой сессии (анти-раздувание: подробности всегда в файле сессии) и обновляет строку таблицы — ✅ + дата + ссылка на архив.
-- Защита: без `--force` скрипт отказывается архивировать сессию, у которой в шапке нет «Статус: … ✅».
-- Коды выхода: `0` — успех; `2` — ошибка использования, сессия не помечена закрытой или файл не найден.
-- Эквивалент: `make close-session ID=001 BL="BL-3 BL-7"`.
+- Делает: копию `TEMPLATE_session.md` → `solution/sessions/<S>_session.md` (шапка: заголовок, «Фичи» из `feature_list.json` по имени, «Роль по фиче») + строку в таблицу `solution/sessions.md` (вставка после последней `| S… |`-строки). Нарратив (предусловия/задачи с самопроверками/ловушки) заполняет агент.
+- Валидация: S (латиница/цифры/дефис/подчёркивание), TITLE ≤ 80 символов без `|`/переводов строк, ROLE = `закрывает|продолжает`, несуществующая фича = отказ.
+- Коды выхода: `0` — создано, `1` — валидация не прошла, `2` — некорректный вызов.
+
+## 6. close-session.sh — механический хвост End of Session
+
+```bash
+make close-session S=S01 MSG=close-msg.txt SUMMARY="feat-001 → passing" FLAGS=--push
+make close-session S=S01 MSG=close-msg.txt FLAGS=--dry-run    # pre-flight + план, без мутаций
+```
+
+- Pre-flight (fail-closed, ВСЕ проверки до первой мутации): статус ◐; каноничная «Роль по фиче:»; консистентность `feature_list.json` с ролью; обе строки гейтов (guard, end-фаза); отчёт «Отчёт по сессии» не заглушка; MSG-файл непуст; дерево чистое вне allowlist коммита (`solution/`, `progress.md`, `feature_list.json`, `DECISIONS.md`, `docs/quality-document.md` + MSG); clean-state protocol.
+- Мутации: шапка ◐ → `✅ дата`; ячейка реестра → ✅; «Текущее состояние» → одна строка; `make archive`; `git add` по allowlist; `git commit -F MSG`; `--push` — опционально.
+- Восстановление при сбое после мутаций — `docs/AGENT-OPERATIONS.md` («Восстановление при сбое»).
+- Коды выхода: `0` — закрыта, `1` — проверка не прошла, `2` — некорректный вызов.
+
+## 7. archive.sh — перенос закрытых сессий и беклогов в archive/
+
+```bash
+make archive     # или bash scripts/archive.sh
+```
+
+- Сессия закрыта, если в шапке (первые 20 строк) «Статус:» содержит ✅ → перенос в `solution/sessions/archive/` (S00 и TEMPLATE не переносятся никогда).
+- Беклог закрыт, если в шапке «Статус:» содержит «закрыт» → перенос в `solution/backlog/archive/`; HTML-комментарии в строке статуса срезаются перед проверкой (легенда не должна архивировать открытую запись).
+- Анти-раздувание: раздел «Текущее состояние» в `solution/sessions.md` приводится к ОДНОЙ строке статуса последней закрытой сессии.
+- Идемпотентен; повторный запуск ничего не ломает. Требуется node.
+
+## 8. Self-tests — контур верифицирует сам себя (внутри ./init.sh)
+
+```bash
+bash scripts/tests/test-guard-subagents.sh    # фикстурные прогонки обеих фаз гейта (SESSIONS_DIR-override)
+bash scripts/tests/test-ritual-scripts.sh     # 20 assert'ов new-session/close-session в worktree-песочнице
+```
+
+- Self-tests запускаются на каждом `./init.sh` (после стек-шагов) — они защищают гейты и ритуалы от регрессий.
+- `test-ritual-scripts.sh` создаёт одноразовый `git worktree` в mktemp-каталоге: мутации git-состояния — только в песочнице; скрипты и Makefile копируются из ИСХОДНОГО дерева (текущий код, не последний коммит). Сентинел `RITUAL_SELFTEST` предотвращает рекурсию self-test → close-session → clean-state → init.sh → self-test.
+- Отказы диагностируемы: `assert_last_out` сверяет текст ошибки, а не только код выхода.
 
 ## Что ожидать на пустом (незаполненном) шаблоне
 
 - `validate-harness.mjs` — высокий балл: все структурные маркеры уже расставлены.
-- `audit-harness.sh` — единственный ожидаемый провал CRITICAL: **«Dependency lockfile present»**. Это проверка проекта, а не harness: скрипт ждёт `package-lock.json`, `poetry.lock`, `go.sum` и т.п. Она позеленеет, когда в вашем проекте появится lockfile. Для Java (`pom.xml`/Gradle) скрипт lockfile не распознаёт — эту проверку можно игнорировать.
+- `audit-harness.sh` — единственный ожидаемый провал CRITICAL: **«Dependency lockfile present»**. Это проверка проекта, а не harness: скрипт ждёт `package-lock.json`, `uv.lock`, `poetry.lock`, `go.sum` и т.п. Она позеленеет, когда в вашем проекте появится lockfile.
+- `guard-subagents.sh --phase start` — «стартованных (◐) сессий нет» → WARN, exit 0: рестартуемость сохранена (гейт кусает только при старте сессии).
 - `clean-state-check.sh` — один ожидаемый FAIL: «progress.md has been updated» — журнал сессий ещё не заполнялся ни разу. Он станет PASS после первой рабочей сессии, когда в `progress.md` будет вписана реальная дата.
+- Self-tests обоих контуров — зелёные на пустом шаблоне (фикстуры создаются во временных каталогах).
 - `RECOMMENDED`-замечания — подсказки по опциональным усилениям; добавляйте по мере роста проекта.
 
 ## Устранение неполадок
@@ -71,12 +121,13 @@ bash scripts/close-session.sh 001 --date 2026-11-15   # явная дата за
 - **`$'\r': command not found`** или «bad interpreter» — файлы сохранены с CRLF. Лечится переводом в LF:
 
 ```bash
-sed -i 's/\r$//' scripts/*.sh init.sh Makefile
+sed -i 's/\r$//' scripts/*.sh scripts/tests/*.sh init.sh Makefile .githooks/*
 ```
 
   (В репозитории это уже сделано; `.gitattributes` не даст проблеме вернуться.)
 
-- **`node: command not found`** — установите Node.js ≥ 18; для `audit-harness.sh` он не нужен.
+- **`node: command not found`** — установите Node.js ≥ 18; для `audit-harness.sh` и `guard-subagents.sh` он не нужен.
 - **Скрипты не находят файлы** — запускайте из корня этой папки (`cd <путь к harness_template>`), а путь к проверяемому репозиторию передавайте первым аргументом.
 - **`make: command not found`** (типично для «голого» Git Bash) — используйте команды напрямую: `bash scripts/verify-feature.sh feat-001`, `bash init.sh`.
-- **Права на запуск** — если предпочитаете `./scripts/audit-harness.sh`: один раз выполните `chmod +x scripts/*.sh init.sh`.
+- **Права на запуск** — если предпочитаете `./scripts/audit-harness.sh`: один раз выполните `chmod +x scripts/*.sh scripts/tests/*.sh init.sh .githooks/*`.
+- **`BLOCKED: прямые коммиты в 'main' запрещены'`** — активна PR-модель (`core.hooksPath` установлен `./init.sh`): работайте в рабочих ветках (`git switch -c feat-0XX-slug` / `harness/<тема>`) или снимите модель (удалите `.githooks/` — раздел Branch Hygiene опционален).

@@ -1,61 +1,37 @@
 # Session Progress Log
 
 <!-- ЗАПОЛНЯЕТСЯ ПО ХОДУ РАБОТЫ: это журнал сессий агента. Правило из AGENTS.md:
-     обновлять Current State и Next Steps в конце КАЖДОЙ сессии. Заголовки секций
-     не переименовывать — их ищут скрипты проверки. -->
+     обновлять Current State и Notes for Next Session в конце КАЖДОЙ сессии. Секции —
+     только уникальные носители: Current State, Blockers / Risks, Decisions Made,
+     Notes for Next Session. Что НЕ писать здесь (дубли других артефактов):
+     сделанное по задачам (— «Отчёт по сессии» в файле сессии), список файлов (— git),
+     evidence фич (— feature_list.json), план и статусы сессий (— solution/sessions.md).
+     Заголовки секций не переименовывать — их ищут скрипты проверки. -->
 
 ## Current State
 
-**Last Updated:** YYYY-MM-DD HH:MM
-**Session ID:** [optional]
-**Active Feature:** [feat-XXX — Feature Name]
-**Last commit:** [short hash] — `make check`: [passing / failing]
-
-## Status
-
-### What's Done
-
-- [x] [Completed item 1]
-- [x] [Completed item 2]
-
-### What's In Progress
-
-- [ ] [Current work item]
-  - Details: [specific task]
-  - Blockers: [if any]
-
-### Next Steps
-
-1. [Next action item — конкретный шаг, с которого начнёт следующая сессия]
-2. [Following action item]
+**Last Updated:** 2026-11-28
+**Session ID:** порт механики из HW (репозиторий `otus ai agents/HW`) — единственная волна, без файлов сессий (шаблонный репо)
+**Active Feature:** — (harness-работа; states `feature_list.json` не менялись)
+**Last commit:** см. `git log --oneline -1`; перенос закрыт одним атомарным коммитом
 
 ## Blockers / Risks
 
-- [ ] [Blocker 1]: [description, impact]
-- [ ] [Risk 1]: [description, mitigation]
+- [ ] Субагенты `architect`/`code-reviewer` — определения уровня пользователя (`~/.zcode/agents/`, вне репо): без них гейты заполняются обоснованным N/A; механика проверок не ломается (fail-closed только на незаполненные строки)
+- [ ] `.githooks` блокируют коммит/пуш в `main`/`dev` ТОЛЬКО при активной PR-модели (`core.hooksPath`, включается `./init.sh`): для самого шаблонного репо hooksPath намеренно не активируется (владелец коммитит в main напрямую) — adopting-проект получает проводку автоматически
 
 ## Decisions Made
 
 <!-- Кратко; полные записи вести в DECISIONS.md. -->
 
-- **[Decision 1]**: [description]
-  - Context: [why this decision was made]
-  - Alternatives considered: [what else was discussed]
-
-## Files Modified This Session
-
-- `path/to/file1.ext` — [brief description of change]
-- `path/to/file2.ext` — [brief description of change]
-
-## Evidence of Completion
-
-<!-- Доказательства: каждая галочка — команда и её вывод, а не «вроде работает». -->
-
-- [ ] Tests pass: `[command and output]`
-- [ ] Type check clean: `[command and output]`
-- [ ] Manual verification: `[what was tested]`
+- **D-001** порт механики гейтов/ритуалов/диспетчеризации из HW — см. DECISIONS.md
 
 ## Notes for Next Session
 
-<!-- Свободные заметки, чтобы следующая сессия продолжила без потери контекста:
-     где остановились, что важно знать, чего не трогать. -->
+<!-- Свободные заметки, чтобы следующая сессия продолжила без потери контекста
+     (контекст, который не живёт в файлах сессий, git и feature_list.json). -->
+
+- Полная карта переноса (22 пункта, №1–22) и порт-фиксы — в чате сессии 2026-11-28; ключевые расхождения со штатным шаблоном закрыты: сигнатура close-session (`S=/MSG=/SUMMARY=`), модель закрытия беклога (правка статуса + `make archive`, без `--bl`), пример реестра `| S01 |` (якорь вставки new-session `/^\| S\d/`), placeholder «Текущего состояния» `- Последняя ✅:` (якорь close-session), audit-harness синк (uv.lock + секции progress.md).
+- Скрипты перенесены verbatim из HW — комментарии внутри ссылаются на историю ревью HW (S02/S22/S23) как на provenance; строки ошибок менять нельзя (self-tests сверяют вывод через assert_last_out).
+- Плейсхолдеры гейтов каноничны в двух местах (константы guard-subagents.sh + строки TEMPLATE_session.md) — менять только парой; byte-match проверяется self-test'ом гварда.
+- Контракты import-linter: условный блок в pyproject-ветке init.sh; в шаблоне конфига нет — шаг пропускается с WARN.
