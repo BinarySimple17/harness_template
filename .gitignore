@@ -1,3 +1,4 @@
+.plans/
 # Артефакты сборки и зависимостей
 node_modules/
 target/
