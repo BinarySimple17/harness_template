@@ -37,9 +37,10 @@ Before writing code (session start / clock-in):
    - **findings fixed or explicitly ruled before implementation starts** — находки canon-check закрыты или явно решены (rulings) до первого код-коммита;
    guard-enforced: `scripts/guard-subagents.sh --phase start` (внутри `./init.sh` / `make check`) держит `make check` красным, пока ARCH-GATE стартованной (◐) сессии не заполнен.
 
-Субагенты (`architect`, `code-reviewer`) — read-only советники/контролёры; их
-определения живут на уровне пользователя (`~/.zcode/agents/`, вне репо) — в репо
-только контракты их использования: гейты этого файла, файл сессии и
+Субагенты (`architect`, `code-reviewer`) — read-only советники/контролёры; рабочие
+шаблоны их определений — в репо: [templates/agents/](templates/agents/README.md)
+(установка — копирование в `~/.zcode/agents/` персонально или в `.zcode/agents/`
+проектно). Контракты использования — в репо: гейты этого файла, файл сессии и
 [docs/AGENT-OPERATIONS.md](docs/AGENT-OPERATIONS.md). Если определений в окружении
 нет — гейты заполняются обоснованным N/A с причиной; механика проверок не ломается.
 
@@ -162,7 +163,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Constraint violations are repo
 
 Before ending a session (session end / clock-out) — нарратив делает агент, механику делает скрипт:
 
-1. Нарратив: обнови `progress.md` (Current State, Notes for Next Session), `feature_list.json` (state + evidence: фича-«закрывает» — `make verify-feature F=<id>`; промежуточная — фича остаётся `active` с allowlist), `docs/quality-document.md`, отчёт в файле сессии («Отчёт по сессии» + строка REVIEW-GATE: вердикт ревью + диапазон `BASE7..HEAD7`). Диспетчеризация `code-reviewer` — после зелёного `make check` по диапазону (BASE = merge-base с `main` или последний отревьюенный коммит); каждый Critical закрывается регрессионным тестом, Minor → `solution/backlog/`; отчёт ревью — по формату из определения агента (`~/.zcode/agents/code-reviewer.md`, вне репо)
+1. Нарратив: обнови `progress.md` (Current State, Notes for Next Session), `feature_list.json` (state + evidence: фича-«закрывает» — `make verify-feature F=<id>`; промежуточная — фича остаётся `active` с allowlist), `docs/quality-document.md`, отчёт в файле сессии («Отчёт по сессии» + строка REVIEW-GATE: вердикт ревью + диапазон `BASE7..HEAD7`). Диспетчеризация `code-reviewer` — после зелёного `make check` по диапазону (BASE = merge-base с `main` или последний отревьюенный коммит); каждый Critical закрывается регрессионным тестом, Minor → `solution/backlog/`; отчёт ревью — по формату из определения агента ([templates/agents/code-reviewer.md](templates/agents/code-reviewer.md), § «Формат отчёта»)
 2. Риски/блокеры → `progress.md` и `DECISIONS.md`; вне скоупа → `solution/backlog/` (BL-NN files)
 3. Механика: запусти `make close-session S=<ID> MSG=<файл-сообщение-коммита>` — скрипт проверит гейты, отчёт, фичи и чистоту дерева вне allowlist (весь КОД закоммичен до запуска; грязь = отказ), перевернёт статус шапки `◐ → ✅ дата`, обновит строку реестра и «Текущее состояние» (одна строка), прогонит clean-state protocol + `make archive` и закоммитит из MSG-файла
 4. Leave the repo clean and restartable: next session runs `./init.sh` immediately

@@ -39,6 +39,7 @@ harness_template/
 │   └── diagrams/                  ← диаграммы: er-data-model.md (модель данных, ER),
 │                                    c4-context.md (контекст/контейнеры), sequence-*
 ├── templates/
+│   ├── agents/                    ← шаблоны субагентов: architect (canon-check/consult) + code-reviewer; установка копированием в ~/.zcode/agents/ (agents/README.md)
 │   ├── sprint-contract.md         ← договор о скоупе перед началом фичи
 │   ├── evaluator-rubric.md        ← rubric приёмки (A/B/C/D по 6 измерениям)
 │   └── clean-state-checklist.md   ← чеклист чистого состояния перед коммитом
@@ -114,7 +115,7 @@ make archive                                    # перенос закрыты�
 
 - **ARCH-GATE** (старт сессии): canon-check субагента `architect` до первого кода; гейт `scripts/guard-subagents.sh --phase start` входит в `./init.sh` и кусает только стартованную (◐) сессию, пока строка ARCH-GATE в её файле не получит `✅ + evidence` или обоснованный `N/A — причина`.
 - **REVIEW-GATE** (закрытие): ревью `code-reviewer` по диапазону с SHA; входит в `make close-session` и `verify-feature` — закрыть фичу мимо ревью нельзя.
-- Определения субагентов живут на уровне пользователя (`~/.zcode/agents/`, вне репо) — без них гейты заполняются обоснованным N/A, механика не ломается.
+- Рабочие шаблоны определений субагентов — [templates/agents/](templates/agents/README.md): установка копированием в `~/.zcode/agents/` (персонально) или `.zcode/agents/` (проектно); без установленных определений гейты заполняются обоснованным N/A, механика не ломается.
 - Контур верифицирует сам себя: self-tests (`scripts/tests/`) гоняются на каждом `./init.sh`.
 - Полный операционный объём — [docs/AGENT-OPERATIONS.md](docs/AGENT-OPERATIONS.md), справочник команд и кодов выхода — [scripts/README.md](scripts/README.md).
 

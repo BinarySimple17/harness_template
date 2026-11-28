@@ -35,7 +35,8 @@
    тестом** (падает на до-фиксовом коде и остаётся в наборе), re-run tests; Minor →
    `solution/backlog/`; вердикт + диапазон — в строку REVIEW-GATE файла сессии
    (guard-enforced). Отчёт ревью — по формату из определения агента
-   (`~/.zcode/agents/code-reviewer.md`, вне репо): `file:line` + цитата ≤ 1 строки.
+   ([templates/agents/code-reviewer.md](../templates/agents/code-reviewer.md),
+   § «Формат отчёта»): `file:line` + цитата ≤ 1 строки.
 3. **Риски/блокеры:** unresolved risks or blockers → `progress.md` и `DECISIONS.md`;
    out-of-scope findings → `solution/backlog/` (BL-NN files).
 4. **Сообщение коммита:** записать в файл (коммиты объясняют WHY, не только WHAT) —
