@@ -7,14 +7,20 @@
 - Bash: Git Bash (есть на Windows), WSL, Linux, macOS.
 - Node.js ≥ 18 — только для `validate-harness.mjs`, `verify-feature.sh`, `new-session.sh`, `close-session.sh` и `archive.sh` (разбор JSON / текстовые мутации без sed-экранирования). В этой системе установлен Node v24.
 
-## 1. audit-harness.sh — аудит по пяти подсистемам (из курса, bash, без зависимостей)
+## 1. audit-harness.sh — аудит harness-структуры (bash, без зависимостей)
 
 ```bash
-bash scripts/audit-harness.sh .
+bash scripts/audit-harness.sh .                        # полный отчёт
+bash scripts/audit-harness.sh /path/to/project         # другой репозиторий
+bash scripts/audit-harness.sh . --quiet                # только FAIL/WARN + «What to fix»
+bash scripts/audit-harness.sh . --json                 # машиночитаемый отчёт (для CI)
+bash scripts/audit-harness.sh . --run-selftests        # + прогон scripts/tests/ этого репо
 ```
 
-- Можно передать путь к другому репозиторию: `bash scripts/audit-harness.sh /path/to/project`.
-- Вывод: проверки `[PASS]/[FAIL]/[WARN]` с пометками `[CRITICAL]` (обязательные) и `[RECOMMENDED]` (best practice), затем Summary и блок «What to fix» с конкретными исправлениями.
+- Что проверяет: пять подсистем из курса (инструкции, tools, environment, state, feedback) + уроки L03–L12, а также перенесённая из обкатанного проекта механика сессий — **подсистема 6** (гейты субагентов: guard-subagents.sh, строки гейтов в шаблоне сессии, ритуал ARCH-GATE в AGENTS.md, self-test гейта), **подсистема 7** (ритуалы сессий: скрипты и make-цели new-session/close-session/archive, реестр + S00, fail-closed pre-flight, self-tests в init.sh), **подсистема 8** (гигиена контекста и диспетчеризация). Плюс семантика данных: валидные значения `state` и уникальность `id` в feature_list.json, WIP=1 в данных (не только в доках), LF-концы строк скриптов и `.gitattributes`.
+- Вывод: проверки `[PASS]/[FAIL]/[WARN]` с пометками `[CRITICAL]` (обязательные) и `[RECOMMENDED]` (best practice); **у каждой проверки стабильный ID** (`S1-01`, `S6-02`, `L07-04`…) — на него ссылаются из беклогов и фикс-листов; затем Summary и блок «What to fix» с конкретными исправлениями.
+- `--json`: JSON-документ с `summary` и массивом `checks` (id/level/status/description/fix), без цветов и прозы; `--run-selftests` добавляет массив `selftests`. Валидация: `bash scripts/audit-harness.sh . --json | node -e '…JSON.parse…'`.
+- `--run-selftests`: исполняет `scripts/tests/test-*.sh` самого репозитория и печатает результат (хвост вывода при отказе). Результат НЕ влияет на exit-код — аудит остаётся анализом структуры; красный self-test — сигнал, а не гейт.
 - Коды выхода: `0` — все CRITICAL зелёные, `1` — есть проваленные CRITICAL.
 - Вариант без скачивания (для любого репозитория):
 

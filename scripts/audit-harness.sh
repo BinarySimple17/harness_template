@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # audit-harness.sh — Zero-dependency shell audit for harness engineering
-# Usage: ./tools/audit-harness.sh [path/to/repo]
+# Usage: ./tools/audit-harness.sh [path/to/repo] [--json] [--quiet] [--run-selftests]
 #        curl -fsSL https://raw.githubusercontent.com/walkinglabs/learn-harness-engineering/main/tools/audit-harness.sh | bash -s -- /path/to/repo
-# Checks an existing repo for all five harness subsystems (L03–L12).
+# Checks an existing repo for all five harness subsystems (L03–L12) plus the
+# session-ritual layer (subagent gates, session lifecycle, context hygiene).
 # Exit 0 if all CRITICAL items pass; exit 1 otherwise.
 # No Node.js required — complements skills/harness-creator/scripts/validate-harness.mjs
 #
@@ -11,7 +12,43 @@
 
 set -euo pipefail
 
-REPO="${1:-.}"
+# Flags: --json (machine-readable report), --quiet (only failures + fix list),
+# --run-selftests (execute the repo's scripts/tests/test-*.sh and report), --help.
+QUIET=0
+JSON_OUT=0
+RUN_SELFTESTS=0
+SHOW_HELP=0
+REPO=""
+for _arg in "$@"; do
+  case "$_arg" in
+    --json)          JSON_OUT=1 ;;
+    --quiet)         QUIET=1 ;;
+    --run-selftests) RUN_SELFTESTS=1 ;;
+    -h|--help)       SHOW_HELP=1 ;;
+    *)               REPO="$_arg" ;;
+  esac
+done
+REPO="${REPO:-.}"
+
+if [[ "$SHOW_HELP" == 1 ]]; then
+  cat <<'EOF'
+audit-harness.sh — zero-dependency shell audit for harness engineering
+Usage: audit-harness.sh [path/to/repo] [flags]
+
+  [path/to/repo]   repo to audit (default: .)
+  --json           machine-readable JSON report on stdout (no colours, no prose)
+  --quiet          print only FAIL/WARN lines, summary and "What to fix"
+  --run-selftests  run the repo's scripts/tests/test-*.sh and report results
+                   (results do NOT affect the exit code — the audit stays a
+                   structural check; a red self-test is a signal, not a gate)
+  -h, --help       this help
+
+Every check has a stable ID (S1-01, L07-02, …) printed next to the result —
+reference these IDs from backlogs and fix lists.
+Exit 0 if all CRITICAL items pass; exit 1 otherwise.
+EOF
+  exit 0
+fi
 
 # ── Colours ────────────────────────────────────────────────────────────────────
 RED='\033[0;31m'
@@ -21,43 +58,83 @@ CYAN='\033[0;36m'
 BOLD='\033[1m'
 RESET='\033[0m'
 
-pass()  { echo -e "  ${GREEN}[PASS]${RESET} $1"; }
+pass()  { [[ "$QUIET" == 1 ]] || echo -e "  ${GREEN}[PASS]${RESET} $1"; }
 fail()  { echo -e "  ${RED}[FAIL]${RESET} $1"; }
 warn()  { echo -e "  ${YELLOW}[WARN]${RESET} $1"; }
-header(){ echo -e "\n${CYAN}${BOLD}$1${RESET}"; }
+# header "Title" "TAG" — TAG задаёт префикс стабильных ID проверок (S1-01, L07-02…):
+# ID печатается у каждой проверки, на них ссылаются из беклогов и фикс-листов.
+header(){ echo -e "\n${CYAN}${BOLD}$1${RESET}"; CUR_TAG="${2:-}"; CHK_N=0; }
+# ВАЖНО: инкремент CHK_N — в родительском шелле (перед вызовом chk_id).
+# "$(next_id)" выполняется в subshell command substitution — счётчик там не
+# сохраняется, и все проверки секции получали бы один и тот же ID (X-01).
+chk_id(){ printf '%s-%02d' "${CUR_TAG:-?}" "$((CHK_N))"; }
 
 CRITICAL_PASS=0
 CRITICAL_FAIL=0
 RECOMMENDED_PASS=0
 RECOMMENDED_FAIL=0
 RECS=()
+RESULTS=()   # "id^level^status^description^fix" — машина-читаемый журнал для --json
+CUR_TAG="?"
+CHK_N=0
+
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"        # backslash first
+  s="${s//\"/\\\"}"        # double quote
+  s="${s//$'\t'/\\t}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/}"
+  printf '%s' "$s"
+}
+
+record_result() { # id level status description fix
+  RESULTS+=("$1^$2^$3^$4^$5")
+}
+
+# --json: на stdout уходит только JSON-документ — цвета и человеческий вывод глушатся
+if [[ "$JSON_OUT" == 1 ]]; then
+  QUIET=1
+  pass()   { :; }
+  fail()   { :; }
+  warn()   { :; }
+  header() { CUR_TAG="${2:-}"; CHK_N=0; }
+fi
 
 check_critical() {
+  CHK_N=$((CHK_N + 1))
+  local _id; _id="$(chk_id)"
   local description="$1"
   local result="$2"   # "pass" or "fail"
   local fix="${3:-}"
   if [[ "$result" == "pass" ]]; then
-    pass "[CRITICAL] $description"
+    pass "[CRITICAL] [${_id}] $description"
+    record_result "$_id" "critical" "pass" "$description" ""
     CRITICAL_PASS=$((CRITICAL_PASS + 1))
   else
-    fail "[CRITICAL] $description"
+    fail "[CRITICAL] [${_id}] $description"
+    record_result "$_id" "critical" "fail" "$description" "$fix"
     CRITICAL_FAIL=$((CRITICAL_FAIL + 1))
-    [[ -n "$fix" ]] && RECS+=("${RED}[CRITICAL]${RESET} $fix")
+    [[ -n "$fix" ]] && RECS+=("${RED}[CRITICAL] [${_id}]${RESET} $fix")
   fi
   return 0
 }
 
 check_recommended() {
+  CHK_N=$((CHK_N + 1))
+  local _id; _id="$(chk_id)"
   local description="$1"
   local result="$2"
   local fix="${3:-}"
   if [[ "$result" == "pass" ]]; then
-    pass "[RECOMMENDED] $description"
+    pass "[RECOMMENDED] [${_id}] $description"
+    record_result "$_id" "recommended" "pass" "$description" ""
     RECOMMENDED_PASS=$((RECOMMENDED_PASS + 1))
   else
-    warn "[RECOMMENDED] $description"
+    warn "[RECOMMENDED] [${_id}] $description"
+    record_result "$_id" "recommended" "fail" "$description" "$fix"
     RECOMMENDED_FAIL=$((RECOMMENDED_FAIL + 1))
-    [[ -n "$fix" ]] && RECS+=("${YELLOW}[RECOMMENDED]${RESET} $fix")
+    [[ -n "$fix" ]] && RECS+=("${YELLOW}[RECOMMENDED] [${_id}]${RESET} $fix")
   fi
   return 0
 }
@@ -104,12 +181,14 @@ makefile_has_target() {
   fi
 }
 
-echo -e "${BOLD}Harness Engineering Audit${RESET}"
-echo -e "Repo: ${REPO}"
-echo -e "Ref:  https://walkinglabs.github.io/learn-harness-engineering/en/"
+if [[ "$JSON_OUT" != 1 ]]; then
+  echo -e "${BOLD}Harness Engineering Audit${RESET}"
+  echo -e "Repo: ${REPO}"
+  echo -e "Ref:  https://walkinglabs.github.io/learn-harness-engineering/en/"
+fi
 
 # ── Subsystem 1: Instructions ──────────────────────────────────────────────────
-header "Subsystem 1: Instructions"
+header "Subsystem 1: Instructions" "S1"
 
 inst="$(instructions_file)"
 check_critical "AGENTS.md or CLAUDE.md exists at repo root" "$inst" \
@@ -148,12 +227,13 @@ if [[ "$inst" == "pass" ]]; then
     "$(contains_pattern "$ipath" "(source:|remove when:|why:|added because)")" \
     "Annotate each constraint in $ipath with a 'source:' or 'why:' comment so agents know the reason (e.g. '# source: outage-2024-03')."
 else
-  fail "[CRITICAL] Cannot check instructions content — file missing"
-  RECS+=("${RED}[CRITICAL]${RESET} Create AGENTS.md at the repo root covering: system description, verification command, constraints, and state file references.")
-  CRITICAL_FAIL=$((CRITICAL_FAIL + 2))
-  warn "[RECOMMENDED] Cannot check hard constraints — file missing"
-  warn "[RECOMMENDED] Cannot check state file references — file missing"
-  RECOMMENDED_FAIL=$((RECOMMENDED_FAIL + 2))
+  # Счётчики прежней ручной ветки сохранены (2 critical + 2 recommended fail),
+  # но теперь через check_* — результаты попадают в RESULTS/JSON и получают ID.
+  check_critical "Instructions content checks skipped — instructions file missing" "fail" \
+    "Create AGENTS.md at the repo root covering: system description, verification command, constraints, and state file references."
+  check_critical "Verification command check skipped — instructions file missing" "fail" ""
+  check_recommended "Hard constraints check skipped — instructions file missing" "fail" ""
+  check_recommended "State file references check skipped — instructions file missing" "fail" ""
 fi
 
 # Proximity principle: at least one module-level doc exists somewhere under src/lib/app
@@ -162,7 +242,7 @@ check_recommended "Module-level doc (ARCHITECTURE.md or CONSTRAINTS.md) co-locat
   "Create ARCHITECTURE.md or CONSTRAINTS.md inside a code directory (e.g. src/ARCHITECTURE.md) describing that module's design."
 
 # ── Subsystem 2: Tools ─────────────────────────────────────────────────────────
-header "Subsystem 2: Tools"
+header "Subsystem 2: Tools" "S2"
 
 check_recommended "Tool access is scoped (settings.json, .claude/, or MCP config present)" \
   "$(any_file_match ".claude/settings.json" ".claude/settings.local.json" "mcp.json" ".mcp.json")" \
@@ -172,7 +252,7 @@ check_recommended "MCP or tool integrations documented in instructions file" \
   "Add a Tools/MCP section to your instructions file listing available integrations and their permitted capabilities."
 
 # ── Subsystem 3: Environment ───────────────────────────────────────────────────
-header "Subsystem 3: Environment"
+header "Subsystem 3: Environment" "S3"
 
 check_critical "Dependency lockfile present" \
   "$(any_file_match "package-lock.json" "yarn.lock" "pnpm-lock.yaml" "mix.lock" "Pipfile.lock" "poetry.lock" "requirements.txt" "Cargo.lock" "go.sum" "Gemfile.lock" "uv.lock")" \
@@ -194,8 +274,29 @@ check_recommended "Single-command dev server target exists (make dev)" \
   "$(makefile_has_target "dev")" \
   "Add a 'dev:' target to your Makefile that starts the local dev server (e.g. 'dev: npm run dev')."
 
+# Portability: LF endings for shell scripts — fresh Windows clones break on CRLF
+# ("\r: command not found"). Две проверки: атрибуты (превентивно) и рабочее дерево
+# (реально сломанные файлы, даже если атрибуты прописаны).
+check_recommended ".gitattributes pins LF for shell scripts (eol=lf)" \
+  "$(contains_pattern ".gitattributes" "(\*\.sh.*eol=lf|\* +text.*eol=lf)")" \
+  "Add '*.sh text eol=lf' (and 'Makefile text eol=lf') to .gitattributes — without it a fresh Windows clone checks out CRLF and every bash script dies with '\r: command not found'."
+
+_crlf_bad=""
+for _f in "$REPO"/scripts/*.sh "$REPO"/scripts/tests/*.sh "$REPO"/init.sh "$REPO"/Makefile "$REPO"/.githooks/*; do
+  [[ -f "$_f" ]] || continue
+  if grep -q $'\r' "$_f" 2>/dev/null; then
+    _crlf_bad="$_crlf_bad ${_f#"$REPO"/}"
+  fi
+done
+if [[ -z "$_crlf_bad" ]]; then
+  check_recommended "Shell scripts are LF in the working tree (no CRLF found)" "pass"
+else
+  check_recommended "Shell scripts are LF in the working tree (CRLF in:$_crlf_bad)" "fail" \
+    "Fix line endings once: sed -i 's/\r$//' scripts/*.sh scripts/tests/*.sh init.sh Makefile .githooks/* — and make sure .gitattributes pins eol=lf (check above)."
+fi
+
 # ── Subsystem 4: State ─────────────────────────────────────────────────────────
-header "Subsystem 4: State"
+header "Subsystem 4: State" "S4"
 
 check_critical "PROGRESS.md exists at repo root" "$(file_exists "PROGRESS.md")" \
   "Create PROGRESS.md at the repo root with sections: Current State (commit hash + test status), Blockers / Risks, and Notes for Next Session."
@@ -223,10 +324,33 @@ if [[ "$(any_file_match "feature_list.json" "features.json")" == "pass" ]]; then
     check_recommended "feature_list.json contains required fields (id, behavior, verification, state)" \
       "$(grep -qE '"id"' "$fl_file" && grep -qE '"behavior"' "$fl_file" && grep -qE '"verification"' "$fl_file" && grep -qE '"state"' "$fl_file" && echo "pass" || echo "fail")"
   fi
+
+  # Семантика state-данных: наличие поля — необходимое, но не достаточное. Опечатка
+  # в значении ("passed") молча ломает машину состояний: все state-based проверки
+  # перестают её видеть. Проверяем ЗНАЧЕНИЯ, а не только присутствие ключа.
+  _bad_states="$(grep -oE '"state"[[:space:]]*:[[:space:]]*"[^"]*"' "$fl_file" 2>/dev/null | grep -vE '"state"[[:space:]]*:[[:space:]]*"(not_started|active|passing)"' || true)"
+  _bad_states="${_bad_states//$'\n'/ }"
+  if [[ -z "$_bad_states" ]]; then
+    check_recommended "feature_list.json state values are from the state machine (not_started/active/passing)" "pass"
+  else
+    check_recommended "feature_list.json has invalid state values (found: $_bad_states)" "fail" \
+      'state must be not_started / active / passing — anything else (e.g. "passed") silently breaks every state-based check; fix the values in feature_list.json.'
+  fi
+
+  # Уникальность id: дубль ломает привязку verify-feature/close-session к фиче
+  # (скрипты резолвят id в одну запись) и makes WIP=1 bookkeeping ambiguous.
+  _dup_ids="$(grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]*"' "$fl_file" 2>/dev/null | sed -E 's/.*"([^"]*)"$/\1/' | sort | uniq -d || true)"
+  _dup_ids="${_dup_ids//$'\n'/ }"
+  if [[ -z "$_dup_ids" ]]; then
+    check_recommended "feature_list.json ids are unique" "pass"
+  else
+    check_recommended "feature_list.json has duplicate ids (found: $_dup_ids)" "fail" \
+      "Make feature ids unique — duplicates break verify-feature/close-session feature binding (the scripts resolve an id to exactly one feature)."
+  fi
 fi
 
 # ── Subsystem 5: Feedback ──────────────────────────────────────────────────────
-header "Subsystem 5: Feedback"
+header "Subsystem 5: Feedback" "S5"
 
 check_recommended "Makefile has a 'check' target (runs full verification pipeline)" \
   "$(makefile_has_target "check")" \
@@ -240,8 +364,92 @@ check_critical "Verification command documented in AGENTS.md or CLAUDE.md" \
   "$(contains_pattern "$(instructions_path 2>/dev/null || echo "AGENTS.md")" "(make check|npm test|mix test|pytest|cargo test|make test|yarn test|verify|verification)")" \
   "Add a Verification section to your instructions file with the exact command to run (e.g. 'Run \`make check\` — must exit 0 before every commit')."
 
+# ── Subsystem 6: Subagent Gates ───────────────────────────────────────────────
+# Механические гейты субагентов (ARCH-GATE/REVIEW-GATE): без них canon-check и
+# ревью остаются «просьбами к агенту». Определения субагентов живут вне репо
+# (пользовательский уровень) — аудит проверяет только контракты их использования.
+header "Subsystem 6: Subagent Gates" "S6"
+
+ipath_s6="$(instructions_path 2>/dev/null || echo "AGENTS.md")"
+
+check_recommended "guard-subagents.sh present (mechanical ARCH-GATE/REVIEW-GATE)" \
+  "$(any_file_match "scripts/guard-subagents.sh")" \
+  "Create scripts/guard-subagents.sh — a two-phase gate that keeps the build red while a started session's ARCH-GATE/REVIEW-GATE lines are unfilled (each line: '✅ + evidence' or 'N/A — reason')."
+
+check_recommended "Session template contains both gate lines (ARCH-GATE and REVIEW-GATE)" \
+  "$(
+    _gtpl="fail"
+    if [[ -f "$REPO/solution/sessions/TEMPLATE_session.md" ]]; then
+      if grep -qiE "ARCH-GATE" "$REPO/solution/sessions/TEMPLATE_session.md" 2>/dev/null && grep -qiE "REVIEW-GATE" "$REPO/solution/sessions/TEMPLATE_session.md" 2>/dev/null; then
+        _gtpl="pass"
+      fi
+    fi
+    echo "$_gtpl"
+  )" \
+  "Add a 'Гейты субагентов' section with ARCH-GATE and REVIEW-GATE lines (canonical placeholders) to solution/sessions/TEMPLATE_session.md — the gate has nothing to bite without them."
+
+check_recommended "ARCH-GATE ritual documented in instructions (canon-check before code)" \
+  "$(contains_pattern "$ipath_s6" "(ARCH-GATE|guard-subagents|subagent gate)")" \
+  "Document the ARCH-GATE ritual in $ipath_s6: dispatch the architect subagent (canon-check) before the first code commit of a started session and record the verdict in the session file."
+
+check_recommended "Gate self-test present (scripts/tests/test-guard-subagents.sh)" \
+  "$(any_file_match "scripts/tests/test-guard-subagents.sh")" \
+  "Create scripts/tests/test-guard-subagents.sh — fixture-driven checks of both gate phases; the harness must verify its own gates."
+
+# ── Subsystem 7: Session Rituals ──────────────────────────────────────────────
+header "Subsystem 7: Session Rituals" "S7"
+
+_ritual_scripts="pass"
+for _s in new-session close-session archive; do
+  [[ -f "$REPO/scripts/${_s}.sh" ]] || _ritual_scripts="fail"
+done
+check_recommended "Session lifecycle scripts present (new-session.sh, close-session.sh, archive.sh)" \
+  "$_ritual_scripts" \
+  "Create scripts/new-session.sh (session file + registry row), scripts/close-session.sh (fail-closed pre-flight, then status/registry/«Текущее состояние» mutations + commit) and scripts/archive.sh (move closed sessions to archive/) — closing a session by hand skips the checks."
+
+_ritual_targets="pass"
+for _t in new-session close-session archive; do
+  [[ "$(makefile_has_target "$_t")" == "pass" ]] || _ritual_targets="fail"
+done
+check_recommended "Makefile targets for session rituals (new-session, close-session, archive)" \
+  "$_ritual_targets" \
+  "Add new-session:, close-session: and archive: targets to the Makefile — every repo operation should be one command."
+
+check_recommended "Session registry and canon present (solution/sessions.md + S00_session.md)" \
+  "$([[ -f "$REPO/solution/sessions.md" && -f "$REPO/solution/sessions/S00_session.md" ]] && echo "pass" || echo "fail")" \
+  "Create solution/sessions.md (session registry + «Текущее состояние») and solution/sessions/S00_session.md (project canon) — sessions need a tracked home."
+
+check_recommended "close-session pre-flight is fail-closed (all checks before first mutation)" \
+  "$(contains_pattern "scripts/close-session.sh" "(pre-flight|до мутаций|до первой мутации|fail-closed)")" \
+  "Make scripts/close-session.sh fail-closed: run ALL pre-flight checks (status, gates, report, message file, dirty tree, clean-state) before the first mutation — a half-closed session is worse than an open one."
+
+check_recommended "Harness self-tests wired into init.sh" \
+  "$(contains_pattern "init.sh" "(scripts/tests|test-guard-subagents|test-ritual-scripts)")" \
+  "Call scripts/tests/*.sh from init.sh — self-tests that never run rot silently; the harness must verify itself on the standard startup path."
+
+# ── Subsystem 8: Context Hygiene & Dispatch ───────────────────────────────────
+header "Subsystem 8: Context Hygiene & Dispatch" "S8"
+
+ipath_s8="$(instructions_path 2>/dev/null || echo "AGENTS.md")"
+
+check_recommended "Context hygiene rule in instructions (one chat = one wave, targeted reads)" \
+  "$(contains_pattern "$ipath_s8" "(Гигиена контекста|гигиена контекста|context hygiene|one chat|one wave)")" \
+  "Add a context-hygiene rule to $ipath_s8: one chat = one wave of work, edits in batches, targeted reads (grep before reading), truncated command output, subagent dispatch = paths + question (result ≤ 10 lines)."
+
+check_recommended "Ops doc with dispatch templates present (docs/AGENT-OPERATIONS.md)" \
+  "$(
+    _opsdoc="fail"
+    for _p in "$REPO/docs/AGENT-OPERATIONS.md" "$REPO/docs/agent-operations.md"; do
+      if [[ -f "$_p" ]] && grep -qiE "(диспетчер|dispatcher)" "$_p" 2>/dev/null; then
+        _opsdoc="pass"
+      fi
+    done
+    echo "$_opsdoc"
+  )" \
+  "Create docs/AGENT-OPERATIONS.md — the full operational volume (branch hygiene, end-of-session checklist, context hygiene, dispatcher/executor chat templates for subagent dispatch)."
+
 # ── L05: Cross-Session Continuity ─────────────────────────────────────────────
-header "L05: Cross-Session Continuity"
+header "L05: Cross-Session Continuity" "L05"
 
 ipath_l05="$(instructions_path 2>/dev/null || echo "AGENTS.md")"
 
@@ -270,7 +478,7 @@ check_recommended "PROGRESS.md continuation notes exist with specific actions" \
   "Add a '## Notes for Next Session' section to PROGRESS.md listing specific, actionable items so the next session can start immediately."
 
 # ── L03: Repository as System of Record ───────────────────────────────────────
-header "L03: Repository as System of Record"
+header "L03: Repository as System of Record" "L03"
 
 ipath_l03="$(instructions_path 2>/dev/null || echo "AGENTS.md")"
 
@@ -294,7 +502,7 @@ check_recommended "Knowledge proximity: at least one module-level doc exists alo
   "Create ARCHITECTURE.md or CONSTRAINTS.md inside a code directory (e.g. src/ARCHITECTURE.md) to document that module's design decisions."
 
 # ── L07: WIP=1 and VCR Enforcement ───────────────────────────────────────────
-header "L07: WIP=1 and VCR Enforcement"
+header "L07: WIP=1 and VCR Enforcement" "L07"
 
 ipath_l07="$(instructions_path 2>/dev/null || echo "AGENTS.md")"
 
@@ -328,11 +536,20 @@ if [[ "$(any_file_match "feature_list.json" "features.json")" == "pass" ]]; then
     else
       check_recommended "VCR = $_vcr_passing/$_vcr_activated = 1.0 — all activated features are passing [L07]" "pass"
     fi
+    # WIP=1 в ДАННЫХ (не только в доках — правило в доках проверяется соседней
+    # секцией): две активные фичи параллельно сейчас видны только косвенно
+    # (VCR < 1.0) без внятной причины нарушения.
+    if [[ "$_vcr_active" -gt 1 ]]; then
+      check_recommended "WIP=1 violated in feature list data: $_vcr_active features have state=active (rule: at most one) [L07]" "fail" \
+        "Set all but one active feature back to not_started (or finish them via verify-feature) — only one feature may have state=active at a time."
+    else
+      check_recommended "WIP=1 respected ($_vcr_active active feature(s)) [L07]" "pass"
+    fi
   fi
 fi
 
 # ── L08: Feature List as Harness Primitive ────────────────────────────────────
-header "L08: Feature List as Harness Primitive"
+header "L08: Feature List as Harness Primitive" "L08"
 
 ipath_l08="$(instructions_path 2>/dev/null || echo "AGENTS.md")"
 
@@ -371,7 +588,7 @@ check_recommended "State machine documented (not_started → active → passing)
   "Document the state machine in $ipath_l08: not_started → active → passing. Note that skipping states is not allowed."
 
 # ── L09: Preventing Premature Completion Declarations ─────────────────────────
-header "L09: Premature Completion Prevention"
+header "L09: Premature Completion Prevention" "L09"
 
 ipath_l09="$(instructions_path 2>/dev/null || echo "AGENTS.md")"
 
@@ -406,7 +623,7 @@ check_recommended "verify-feature.sh handles multi-layer validation with repair 
   "Update scripts/verify-feature.sh to run layers in sequence and print the repair instruction when a layer fails. Get the updated template from the harness-engineering-template repo."
 
 # ── L10: End-to-End Testing and Architectural Boundaries ─────────────────────
-header "L10: E2E Testing and Architectural Boundaries"
+header "L10: E2E Testing and Architectural Boundaries" "L10"
 
 ipath_l10="$(instructions_path 2>/dev/null || echo "AGENTS.md")"
 
@@ -443,7 +660,7 @@ check_recommended "Review-to-automation promotion principle documented [L10]" \
   "Add the promotion principle to $ipath_l10: 'Every new error category caught in code review becomes a rule in .harness/arch-rules.json.'"
 
 # ── L11: Observability Inside the Harness ─────────────────────────────────────
-header "L11: Observability"
+header "L11: Observability" "L11"
 
 ipath_l11="$(instructions_path 2>/dev/null || echo "AGENTS.md")"
 
@@ -476,7 +693,7 @@ check_recommended "make session-start and session-end targets present [L11]" \
   "Add session-start and session-end targets to Makefile wrapping scripts/session-trace.sh."
 
 # ── L12: Clean State Protocol ─────────────────────────────────────────────────
-header "L12: Clean State Protocol"
+header "L12: Clean State Protocol" "L12"
 
 ipath_l12="$(instructions_path 2>/dev/null || echo "AGENTS.md")"
 
@@ -508,9 +725,90 @@ check_recommended "Dual-mode cleanup documented (immediate + periodic/weekly) [L
   "$(contains_pattern "$ipath_l12" "(periodic|weekly|monthly|dual.mode|immediate.*cleanup|cleanup.*periodic|regular.*sweep|periodic.*sweep)")" \
   "Document the dual-mode cleanup strategy in $ipath_l12: immediate cleanup at every session end + periodic (weekly/monthly) full-system sweep for structural drift."
 
+# ── Self-tests (optional, --run-selftests) ────────────────────────────────────
+# Аудит статичен по умолчанию: флаг исполняет self-tests САМОГО репозитория
+# (scripts/tests/test-*.sh) и агрегирует результат. Итог НЕ влияет на exit-код —
+# аудит остаётся анализом структуры; красный self-test — сигнал о сломанном
+# контуре верификации репозитория, а не гейт.
+SELFTESTS=()
+if [[ "$RUN_SELFTESTS" == 1 ]]; then
+  header "Self-tests (scripts/tests/test-*.sh)" "ST"
+  _st_n=0
+  for _t in "$REPO"/scripts/tests/test-*.sh; do
+    [[ -f "$_t" ]] || continue
+    _st_name="${_t#"$REPO"/}"
+    CHK_N=$((CHK_N + 1))
+    _st_id="$(chk_id)"
+    _st_n=$((_st_n + 1))
+    _st_out="$(bash "$_t" 2>&1)"; _st_rc=$?
+    if [[ "$_st_rc" -eq 0 ]]; then
+      pass "[${_st_id}] self-test $_st_name — exit 0"
+      SELFTESTS+=("${_st_name}^pass^${_st_rc}")
+    else
+      warn "[${_st_id}] self-test $_st_name — exit $_st_rc (хвост вывода:)"
+      if [[ "$JSON_OUT" != 1 ]]; then
+        echo "$_st_out" | tail -15 | sed 's/^/      | /'
+      fi
+      SELFTESTS+=("${_st_name}^fail^${_st_rc}")
+    fi
+  done
+  if [[ "$_st_n" -eq 0 ]]; then
+    warn "self-tests: scripts/tests/test-*.sh не найдены в $REPO — нечего запускать"
+  fi
+fi
+
 # ── Summary ────────────────────────────────────────────────────────────────────
 TOTAL_PASS=$((CRITICAL_PASS + RECOMMENDED_PASS))
 TOTAL=$((CRITICAL_PASS + CRITICAL_FAIL + RECOMMENDED_PASS + RECOMMENDED_FAIL))
+_audit_exit=1
+if [[ $CRITICAL_FAIL -eq 0 ]]; then _audit_exit=0; fi
+
+emit_json() {
+  local _st_total=${#SELFTESTS[@]} _st_fail=0
+  local _r _id _lvl _st _desc _fix _s _sname _sst _src
+  if [[ $_st_total -gt 0 ]]; then
+    for _s in "${SELFTESTS[@]}"; do
+      IFS='^' read -r _sname _sst _src <<<"$_s"
+      if [[ "$_sst" == "fail" ]]; then _st_fail=$((_st_fail + 1)); fi
+    done
+  fi
+  printf '{\n'
+  printf '  "repo": "%s",\n' "$(json_escape "$REPO")"
+  printf '  "summary": {"total_pass": %s, "total": %s, "critical_pass": %s, "critical_fail": %s, "recommended_pass": %s, "recommended_fail": %s, "selftests": %s, "selftests_failed": %s, "exit_code": %s},\n' \
+    "$TOTAL_PASS" "$TOTAL" "$CRITICAL_PASS" "$CRITICAL_FAIL" "$RECOMMENDED_PASS" "$RECOMMENDED_FAIL" "$_st_total" "$_st_fail" "$_audit_exit"
+  printf '  "checks": [\n'
+  local _n=${#RESULTS[@]} _i=0
+  for _r in "${RESULTS[@]}"; do
+    IFS='^' read -r _id _lvl _st _desc _fix <<<"$_r"
+    _i=$((_i + 1))
+    local _fixjson=""
+    if [[ -n "$_fix" ]]; then _fixjson=", \"fix\": \"$(json_escape "$_fix")\""; fi
+    printf '    {"id": "%s", "level": "%s", "status": "%s", "description": "%s"%s}%s\n' \
+      "$(json_escape "$_id")" "$_lvl" "$_st" "$(json_escape "$_desc")" "$_fixjson" \
+      "$(if [[ $_i -lt $_n ]]; then echo ","; fi)"
+  done
+  printf '  ]'
+  if [[ $_st_total -gt 0 ]]; then
+    printf ',\n  "selftests": [\n'
+    local _j=0
+    for _s in "${SELFTESTS[@]}"; do
+      IFS='^' read -r _sname _sst _src <<<"$_s"
+      _j=$((_j + 1))
+      printf '    {"name": "%s", "status": "%s", "exit": %s}%s\n' \
+        "$(json_escape "$_sname")" "$_sst" "$_src" \
+        "$(if [[ $_j -lt $_st_total ]]; then echo ","; fi)"
+    done
+    printf '  ]\n'
+  else
+    printf ',\n  "selftests": []\n'
+  fi
+  printf '}\n'
+}
+
+if [[ "$JSON_OUT" == 1 ]]; then
+  emit_json
+  exit "$_audit_exit"
+fi
 
 echo ""
 echo -e "${BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}"
@@ -533,11 +831,11 @@ fi
 
 if [[ $CRITICAL_FAIL -gt 0 ]]; then
   echo -e "\n${RED}${BOLD}CRITICAL items are missing. Address these before running long agent sessions.${RESET}"
-  exit 1
+  exit "$_audit_exit"
 else
   echo -e "\n${GREEN}${BOLD}All CRITICAL harness components are present.${RESET}"
   if [[ $RECOMMENDED_FAIL -gt 0 ]]; then
     echo -e "${YELLOW}Some RECOMMENDED items are missing. See above for specific fixes.${RESET}"
   fi
-  exit 0
+  exit "$_audit_exit"
 fi
